@@ -12,7 +12,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Serif KR',
 header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 22px}
 #title{font:900 30px 'Noto Serif KR',serif;background:none;border:0;color:var(--ink);letter-spacing:.25em;min-width:0;flex:1 1 240px;border-bottom:1px dashed transparent}
 #title:focus{outline:none;border-bottom-color:var(--mute)}
-.tools{display:flex;flex-wrap:wrap;gap:6px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#syncBadge{font-size:12px;color:var(--mute);border:1px solid var(--mute);padding:4px 8px;background:var(--paper)}
+#syncBadge.ok{color:#1d6b3c;border-color:#1d6b3c}
+#syncBadge.err{color:var(--red);border-color:var(--red)}
 button{font:500 14px 'Noto Serif KR',serif;color:var(--ink);background:var(--paper);border:1.5px solid var(--ink);padding:5px 12px;cursor:pointer}
 button:hover{background:var(--tint)}button.on{background:var(--red);color:#fff;border-color:var(--red)}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--red);outline-offset:1px}
@@ -42,6 +45,7 @@ textarea{min-height:140px;resize:vertical}
 <header>
 <input id="title" aria-label="지도 제목">
 <div class="tools">
+<span id="syncBadge">로컬 모드</span>
 <button id="bEdit">지도 편집</button><button id="bAddB">건물 추가</button>
 <button id="bExp">내보내기</button><button id="bImp">불러오기</button>
 </div></header>
@@ -51,31 +55,252 @@ textarea{min-height:140px;resize:vertical}
 </main>
 <div id="tip"></div>
 <input type="file" id="file" accept="application/json" hidden>
-<script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { getDatabase, ref, onValue, set } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+
+// ▼ 여기에 복사한 Firebase Realtime Database 주소를 붙여넣으세요.
+const DB_URL = 'https://namgungmap-default-rtdb.asia-southeast1.firebasedatabase.app/';
+const DB_PATH = 'namgung_map';
+
 const KEY='wuxia-map-v2';
 const B=(id,k,x,y,w,h,name,people,memo)=>({id,k,x,y,w,h,name,people,memo});
-const DEF={title:'남궁세가 지리지',items:[
-B('a1','y',340,470,320,120,'연무장','직계·방계 제자','창천광장. 수백 명이 동시에 검을 휘두르는 대리석 광장. 중앙에 비무대가 있다.'),
-B('a2','h',400,330,200,100,'창천전','가주','제왕각. 가주가 집무를 보고 최고위 귀빈을 맞는 본전. 푸른 기와와 금빛 현판.'),
-B('a3','h',420,200,160,90,'가주전','가주 · 정실 부인','황룡원. 정원과 친위대 막사가 딸린 최상급 처소.'),
-B('a4','y',590,150,130,80,'후원','','연화정. 연못 위의 정자. 은밀한 대화가 오가는 곳.'),
-B('a5','h',250,210,130,80,'소공자전','소공자 · 소저','소저각. 직계 후계자와 여식이 머무는 독립된 원락.'),
-B('a6','h',250,330,110,80,'장로원','원로 고수','일선에서 물러난 원로들이 가주를 보좌하고 견제하는 곳.'),
-B('a7','h',640,330,110,80,'의사당','가주 · 장로 · 당주','검의당. 가문의 중대사와 강호 정세를 논의하는 회의 공간.'),
-B('a8','h',740,190,120,80,'사당','','선영각. 시조와 역대 가주의 위패를 모신 곳.'),
-B('a9','h',80,170,120,140,'장경각','','검서루. 무공 비급과 기밀 문서 보관. 최상층은 직계 혈통만 열람.'),
-B('b1','h',80,340,110,90,'명검각','','검총 겸함. 역대 가주의 보검을 보관하고 부러진 검을 묻어둔 성지.'),
-B('b2','h',80,470,150,110,'청풍원','방계 · 내원 제자','비검당. 제자들이 모여 사는 기숙사 형태의 막사.'),
-B('b3','h',250,470,70,110,'집법당','','가법을 어긴 자를 심문·처벌하는 곳. 지하에 뇌옥이 있다.'),
-B('b4','h',690,470,120,100,'외사당','','영빈관. 손님이 머무는 객사이자 외교·상단 업무를 보는 곳.'),
-B('b5','h',770,330,100,90,'약왕당','','백초원. 부상 제자를 치료하고 영약을 만드는 곳.'),
-B('b6','c',140,45,110,60,'폐관동','','금족지. 절벽 뒤 석실. 은거 기인과 전대 가주가 절학을 연마한다.'),
-B('b7','h',850,40,110,64,'주조장','','야철방. 검을 벼리고 수리하는 대장간. 쇠 두드리는 소리가 끊이지 않는다.')]};
+const DEF={
+ "title": "남궁세가 지리지",
+ "items": [
+  {
+   "id": "a1",
+   "k": "y",
+   "x": 340,
+   "y": 470,
+   "w": 320,
+   "h": 120,
+   "name": "연무장",
+   "people": "직계·방계 제자",
+   "memo": "창천광장. 수백 명이 동시에 검을 휘두르는 대리석 광장. 중앙에 비무대가 있다."
+  },
+  {
+   "id": "a2",
+   "k": "h",
+   "x": 410,
+   "y": 330,
+   "w": 185,
+   "h": 90,
+   "name": "창천전",
+   "people": "가주",
+   "memo": "제왕각. 가주가 집무를 보고 최고위 귀빈을 맞는 본전. 푸른 기와와 금빛 현판."
+  },
+  {
+   "id": "a3",
+   "k": "h",
+   "x": 435,
+   "y": 215,
+   "w": 125,
+   "h": 75,
+   "name": "가주전",
+   "people": "가주 · 정실 부인",
+   "memo": "황룡원. 정원과 친위대 막사가 딸린 최상급 처소."
+  },
+  {
+   "id": "a4",
+   "k": "y",
+   "x": 455,
+   "y": 150,
+   "w": 85,
+   "h": 55,
+   "name": "후원",
+   "people": "",
+   "memo": "연화정. 연못 위의 정자. 은밀한 대화가 오가는 곳."
+  },
+  {
+   "id": "a5",
+   "k": "h",
+   "x": 290,
+   "y": 210,
+   "w": 130,
+   "h": 80,
+   "name": "직계원",
+   "people": "직계",
+   "memo": "소저각. 직계 후계자와 여식이 머무는 독립된 원락."
+  },
+  {
+   "id": "a6",
+   "k": "h",
+   "x": 305,
+   "y": 330,
+   "w": 95,
+   "h": 55,
+   "name": "장로원",
+   "people": "원로 고수",
+   "memo": "일선에서 물러난 원로들이 가주를 보좌하고 견제하는 곳."
+  },
+  {
+   "id": "a7",
+   "k": "h",
+   "x": 605,
+   "y": 330,
+   "w": 95,
+   "h": 70,
+   "name": "의사당",
+   "people": "가주 · 장로 · 당주",
+   "memo": "검의당. 가문의 중대사와 강호 정세를 논의하는 회의 공간."
+  },
+  {
+   "id": "a8",
+   "k": "h",
+   "x": 880,
+   "y": 145,
+   "w": 65,
+   "h": 40,
+   "name": "사당",
+   "people": "",
+   "memo": "선영각. 시조와 역대 가주의 위패를 모신 곳."
+  },
+  {
+   "id": "a9",
+   "k": "h",
+   "x": 570,
+   "y": 240,
+   "w": 80,
+   "h": 50,
+   "name": "장경각",
+   "people": "",
+   "memo": "검서루. 무공 비급과 기밀 문서 보관. 최상층은 직계 혈통만 열람."
+  },
+  {
+   "id": "b1",
+   "k": "h",
+   "x": 760,
+   "y": 145,
+   "w": 80,
+   "h": 45,
+   "name": "명검각",
+   "people": "",
+   "memo": "검총 겸함. 역대 가주의 보검을 보관하고 부러진 검을 묻어둔 성지."
+  },
+  {
+   "id": "b2",
+   "k": "h",
+   "x": 65,
+   "y": 255,
+   "w": 150,
+   "h": 110,
+   "name": "청풍원",
+   "people": "방계 · 내원 제자",
+   "memo": "비검당. 제자들이 모여 사는 기숙사 형태의 막사."
+  },
+  {
+   "id": "b3",
+   "k": "h",
+   "x": 60,
+   "y": 145,
+   "w": 70,
+   "h": 50,
+   "name": "집법당",
+   "people": "",
+   "memo": "가법을 어긴 자를 심문·처벌하는 곳. 지하에 뇌옥이 있다."
+  },
+  {
+   "id": "b4",
+   "k": "h",
+   "x": 675,
+   "y": 475,
+   "w": 65,
+   "h": 110,
+   "name": "외사당",
+   "people": "",
+   "memo": "영빈관. 손님이 머무는 객사이자 외교·상단 업무를 보는 곳."
+  },
+  {
+   "id": "b5",
+   "k": "h",
+   "x": 705,
+   "y": 240,
+   "w": 90,
+   "h": 50,
+   "name": "약왕당",
+   "people": "",
+   "memo": "백초원. 부상 제자를 치료하고 영약을 만드는 곳."
+  },
+  {
+   "id": "b6",
+   "k": "c",
+   "x": 65,
+   "y": 60,
+   "w": 110,
+   "h": 60,
+   "name": "폐관동",
+   "people": "",
+   "memo": "금족지. 절벽 뒤 석실. 은거 기인과 전대 가주가 절학을 연마한다."
+  },
+  {
+   "id": "b7",
+   "k": "h",
+   "x": 850,
+   "y": 65,
+   "w": 85,
+   "h": 50,
+   "name": "주조장",
+   "people": "",
+   "memo": "야철방. 검을 벼리고 수리하는 대장간. 쇠 두드리는 소리가 끊이지 않는다."
+  },
+  {
+   "id": "n1796231525646",
+   "k": "y",
+   "x": 305,
+   "y": 140,
+   "w": 100,
+   "h": 60,
+   "name": "직계 연무장",
+   "people": "",
+   "memo": ""
+  },
+  {
+   "id": "n1796231662032",
+   "k": "y",
+   "x": 575,
+   "y": 160,
+   "w": 100,
+   "h": 60,
+   "name": "중정",
+   "people": "",
+   "memo": ""
+  }
+ ]
+};
+
 const clone=o=>JSON.parse(JSON.stringify(o));
-const $=id=>document.getElementById(id),svg=$('map'),tip=$('tip');
-let S=load(),sel=null,edit=false,drag=null;
-function load(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return clone(DEF)}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const $=id=>document.getElementById(id),svg=$('map'),tip=$('tip'),badge=$('syncBadge');
+let S=clone(DEF),sel=null,edit=false,drag=null,mapRef=null,saveTimer=null,lastSent='';
+
+function setStatus(text,cls=''){badge.textContent=text;badge.className=cls;}
+
+function loadLocal(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return clone(DEF)}
+async function loadBase(){
+  const urls=['./map.json','./%EC%A7%80%EB%8F%84%EC%A0%80%EC%9E%A5.json'];
+  for(const u of urls){
+    try{const res=await fetch(u,{cache:'no-store'});if(res.ok){const d=await res.json();if(d&&Array.isArray(d.items))return d;}}catch(e){}
+  }
+  return loadLocal();
+}
+
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  if(!mapRef)return;
+  clearTimeout(saveTimer);
+  setStatus('저장 중...','');
+  saveTimer=setTimeout(async()=>{
+    try{
+      const payload=clone(S);
+      lastSent=JSON.stringify(payload);
+      await set(mapRef,payload);
+      setStatus('공용 저장 연결됨','ok');
+    }catch(e){
+      setStatus('저장 오류 (권한 확인)','err');
+    }
+  },250);
+}
+
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let trees='';for(let x=70;x<950;x+=34)if(x<430||x>570)trees+=`<circle cx="${x}" cy="604" r="9" fill="var(--mtn)" opacity=".45"/>`;
 for(let y=140;y<600;y+=40)trees+=`<circle cx="945" cy="${y}" r="8" fill="var(--mtn)" opacity=".4"/>`;
@@ -148,5 +373,47 @@ $('bExp').onclick=()=>{try{const a=document.createElement('a');a.href=URL.create
 $('bImp').onclick=()=>$('file').click();
 $('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
  r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.items))throw 0;d.items=d.items.filter(i=>i.k!=='z');S=d;sel=null;$('title').value=S.title||'';save();panel();render()}catch(x){alert('지도 파일을 읽을 수 없습니다. 내보내기로 만든 .json 파일인지 확인해 주세요.')}};r.readAsText(f);e.target.value=''};
-panel();render();
+
+(async()=>{
+  S=await loadBase();
+  $('title').value=S.title||'';
+  panel();
+  render();
+
+  const cleanUrl=(DB_URL||'').trim().replace(/\/+$/,'');
+  if(!cleanUrl)return;
+
+  try{
+    setStatus('DB 연결 중...','');
+    const app=initializeApp({databaseURL:cleanUrl});
+    const db=getDatabase(app);
+    mapRef=ref(db,DB_PATH);
+
+    onValue(mapRef,async(snap)=>{
+      const val=snap.val();
+      if(!val||!Array.isArray(val.items)){
+        await set(mapRef,clone(S));
+        setStatus('공용 저장 연결됨','ok');
+        return;
+      }
+      const raw=JSON.stringify(val);
+      if(raw===lastSent){
+        setStatus('공용 저장 연결됨','ok');
+        return;
+      }
+      if(!drag){
+        S=val;
+        if(sel&&!item(sel))sel=null;
+        if(document.activeElement!==$('title'))$('title').value=S.title||'';
+        panel();
+        render();
+      }
+      setStatus('공용 저장 연결됨','ok');
+    },()=>{
+      setStatus('DB 연결 실패','err');
+    });
+  }catch(e){
+    setStatus('DB 주소 오류','err');
+  }
+})();
 </script></body></html>
