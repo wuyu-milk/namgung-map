@@ -12,7 +12,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Serif KR',
 header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 22px}
 #title{font:900 30px 'Noto Serif KR',serif;background:none;border:0;color:var(--ink);letter-spacing:.25em;min-width:0;flex:1 1 240px;border-bottom:1px dashed transparent}
 #title:focus{outline:none;border-bottom-color:var(--mute)}
-.tools{display:flex;flex-wrap:wrap;gap:6px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#syncBadge{font-size:12px;color:var(--mute);border:1px solid var(--mute);padding:4px 8px;background:var(--paper)}
+#syncBadge.ok{color:#1d6b3c;border-color:#1d6b3c}
+#syncBadge.err{color:var(--red);border-color:var(--red)}
 button{font:500 14px 'Noto Serif KR',serif;color:var(--ink);background:var(--paper);border:1.5px solid var(--ink);padding:5px 12px;cursor:pointer}
 button:hover{background:var(--tint)}button.on{background:var(--red);color:#fff;border-color:var(--red)}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--red);outline-offset:1px}
@@ -42,6 +45,7 @@ textarea{min-height:140px;resize:vertical}
 <header>
 <input id="title" aria-label="지도 제목">
 <div class="tools">
+<span id="syncBadge">로컬 모드</span>
 <button id="bEdit">지도 편집</button><button id="bAddB">건물 추가</button>
 <button id="bExp">내보내기</button><button id="bImp">불러오기</button><button id="bRst">처음으로</button>
 </div></header>
@@ -51,8 +55,15 @@ textarea{min-height:140px;resize:vertical}
 </main>
 <div id="tip"></div>
 <input type="file" id="file" accept="application/json" hidden>
-<script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { getDatabase, ref, onValue, set } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+
+// ▼ 1단계에서 복사한 Firebase Realtime Database 주소를 아래 따옴표 안에 붙여넣으세요.
+const DB_URL = 'https://namgungmap-default-rtdb.asia-southeast1.firebasedatabase.app/';
+
 const KEY='wuxia-map-v2';
+const B=(id,k,x,y,w,h,name,people,memo)=>({id,k,x,y,w,h,name,people,memo});
 const DEF={
  "title": "남궁세가 지리지",
  "items": [
@@ -256,18 +267,39 @@ const DEF={
   }
  ]
 };
+
 const clone=o=>JSON.parse(JSON.stringify(o));
-const $=id=>document.getElementById(id),svg=$('map'),tip=$('tip');
-let S=clone(DEF),sel=null,edit=false,drag=null;
-function load(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return clone(DEF)}
-async function loadRemoteOrLocal(){
+const $=id=>document.getElementById(id),svg=$('map'),tip=$('tip'),badge=$('syncBadge');
+let S=clone(DEF),sel=null,edit=false,drag=null,mapRef=null,saveTimer=null,lastSent='';
+
+function setStatus(text,cls=''){badge.textContent=text;badge.className=cls;}
+
+function loadLocal(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return clone(DEF)}
+async function loadBase(){
   const urls=['./map.json','./%EC%A7%80%EB%8F%84%EC%A0%80%EC%9E%A5.json'];
   for(const u of urls){
     try{const res=await fetch(u,{cache:'no-store'});if(res.ok){const d=await res.json();if(d&&Array.isArray(d.items))return d;}}catch(e){}
   }
-  return load();
+  return loadLocal();
 }
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  if(!mapRef)return;
+  clearTimeout(saveTimer);
+  setStatus('저장 중...','');
+  saveTimer=setTimeout(async()=>{
+    try{
+      const payload=clone(S);
+      lastSent=JSON.stringify(payload);
+      await set(mapRef,payload);
+      setStatus('공용 저장 연결됨','ok');
+    }catch(e){
+      setStatus('저장 오류 (권한 확인)','err');
+    }
+  },250);
+}
+
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let trees='';for(let x=70;x<950;x+=34)if(x<430||x>570)trees+=`<circle cx="${x}" cy="604" r="9" fill="var(--mtn)" opacity=".45"/>`;
 for(let y=140;y<600;y+=40)trees+=`<circle cx="945" cy="${y}" r="8" fill="var(--mtn)" opacity=".4"/>`;
@@ -341,10 +373,47 @@ $('bExp').onclick=()=>{try{const a=document.createElement('a');a.href=URL.create
 $('bImp').onclick=()=>$('file').click();
 $('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
  r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.items))throw 0;d.items=d.items.filter(i=>i.k!=='z');S=d;sel=null;$('title').value=S.title||'';save();panel();render()}catch(x){alert('지도 파일을 읽을 수 없습니다. 내보내기로 만든 .json 파일인지 확인해 주세요.')}};r.readAsText(f);e.target.value=''};
+
 (async()=>{
-  S=await loadRemoteOrLocal();
+  S=await loadBase();
   $('title').value=S.title||'';
   panel();
   render();
+
+  const cleanUrl=(DB_URL||'').trim().replace(/\/+$/,'');
+  if(!cleanUrl)return;
+
+  try{
+    setStatus('DB 연결 중...','');
+    const app=initializeApp({databaseURL:cleanUrl});
+    const db=getDatabase(app);
+    mapRef=ref(db,'namgung_map');
+
+    onValue(mapRef,async(snap)=>{
+      const val=snap.val();
+      if(!val||!Array.isArray(val.items)){
+        await set(mapRef,clone(S));
+        setStatus('공용 저장 연결됨','ok');
+        return;
+      }
+      const raw=JSON.stringify(val);
+      if(raw===lastSent){
+        setStatus('공용 저장 연결됨','ok');
+        return;
+      }
+      if(!drag){
+        S=val;
+        if(sel&&!item(sel))sel=null;
+        if(document.activeElement!==$('title'))$('title').value=S.title||'';
+        panel();
+        render();
+      }
+      setStatus('공용 저장 연결됨','ok');
+    },(err)=>{
+      setStatus('DB 연결 실패','err');
+    });
+  }catch(e){
+    setStatus('DB 주소 오류','err');
+  }
 })();
 </script></body></html>
